@@ -7,4 +7,6 @@ frontend/dist/
 staticfiles/
 .DS_Store
 docs/
+backups/
+
 

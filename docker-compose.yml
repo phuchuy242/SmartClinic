@@ -1,19 +1,77 @@
 services:
-  smartclinic-db:
+  smartclinic-db-1:
     image: postgres:15-alpine
-    container_name: smartclinic-db
+    container_name: smartclinic-db-1
     restart: always
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-smartclinic}
       POSTGRES_USER: ${POSTGRES_USER:-smartclinic}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartclinic123}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_1:/var/lib/postgresql/data
+      - ./db/init-primary.sh:/docker-entrypoint-initdb.d/init-primary.sh:ro
+      - ./db/entrypoint-db1.sh:/usr/local/bin/entrypoint-db1.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/entrypoint-db1.sh"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartclinic}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      - smartclinic-net
+
+  smartclinic-db-2:
+    image: postgres:15-alpine
+    container_name: smartclinic-db-2
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smartclinic}
+      POSTGRES_USER: ${POSTGRES_USER:-smartclinic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartclinic123}
+    volumes:
+      - postgres_data_2:/var/lib/postgresql/data
+      - ./db/entrypoint-db2.sh:/usr/local/bin/entrypoint-db2.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/entrypoint-db2.sh"]
+    depends_on:
+      smartclinic-db-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartclinic}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - smartclinic-net
+
+  smartclinic-db-proxy:
+    image: haproxy:2.9-alpine
+    container_name: smartclinic-db-proxy
+    restart: always
+    volumes:
+      - ./db/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      smartclinic-db-1:
+        condition: service_healthy
+      smartclinic-db-2:
+        condition: service_healthy
+    networks:
+      - smartclinic-net
+
+  smartclinic-backup:
+    image: postgres:15-alpine
+    container_name: smartclinic-backup
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smartclinic}
+      POSTGRES_USER: ${POSTGRES_USER:-smartclinic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartclinic123}
+      BACKUP_INTERVAL_SECONDS: 300
+    volumes:
+      - ./backups:/backups
+      - ./db/backup.sh:/usr/local/bin/backup.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
+    depends_on:
+      - smartclinic-db-proxy
     networks:
       - smartclinic-net
 
@@ -30,11 +88,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-smartclinic}
       POSTGRES_USER: ${POSTGRES_USER:-smartclinic}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartclinic123}
-      POSTGRES_HOST: smartclinic-db
+      POSTGRES_HOST: smartclinic-db-proxy
       POSTGRES_PORT: 5432
     depends_on:
-      smartclinic-db:
-        condition: service_healthy
+      smartclinic-db-proxy:
+        condition: service_started
     networks:
       - smartclinic-net
 
@@ -51,11 +109,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-smartclinic}
       POSTGRES_USER: ${POSTGRES_USER:-smartclinic}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartclinic123}
-      POSTGRES_HOST: smartclinic-db
+      POSTGRES_HOST: smartclinic-db-proxy
       POSTGRES_PORT: 5432
     depends_on:
-      smartclinic-db:
-        condition: service_healthy
+      smartclinic-db-proxy:
+        condition: service_started
     networks:
       - smartclinic-net
 
@@ -83,7 +141,8 @@ services:
       - smartclinic-net
 
 volumes:
-  postgres_data:
+  postgres_data_1:
+  postgres_data_2:
 
 networks:
   smartclinic-net:
